@@ -1,0 +1,32 @@
+# Optional PostgreSQL for serverless-friendly / multi-instance deploys.
+# 1. In prisma/schema.prisma set: provider = "postgresql"
+# 2. docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d --build
+# 3. Run seed once: docker compose exec app sh -c "RUN_DB_SEED=true /app/scripts/docker-entrypoint.sh true"
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_production}
+      POSTGRES_DB: ${POSTGRES_DB:-learning}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-app} -d ${POSTGRES_DB:-learning}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-change_me_in_production}@db:5432/${POSTGRES_DB:-learning}?schema=public
+    volumes:
+      - app_data:/app/data
+
+volumes:
+  pg_data:

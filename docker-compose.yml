@@ -1,0 +1,39 @@
+# Production-style self-hosted stack (SQLite + persistent volume).
+# Usage:
+#   cp .env.example .env   # fill in secrets
+#   docker compose up -d --build
+#   open http://localhost:3000
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      # Vercel + Supabase is the primary deployment path. For Docker, use docker-compose.postgres.yml.
+      DATABASE_URL: postgresql://app:change_me@db:5432/learning?schema=public
+      AUTH_TRUST_HOST: "true"
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+    volumes:
+      - app_data:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+
+volumes:
+  app_data:

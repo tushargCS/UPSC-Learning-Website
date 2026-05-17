@@ -1,0 +1,303 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+/// Supabase: use pooled `DATABASE_URL` (port 6543, ?pgbouncer=true) at runtime;
+/// use `DIRECT_URL` (port 5432) for migrations and `prisma db push`.
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model User {
+  id        String   @id @default(uuid())
+  name      String?
+  email     String   @unique
+  /// Bcrypt hash; null for OAuth-only accounts.
+  password  String?
+  /// Application roles: "user" | "admin"
+  role      String   @default("user")
+  createdAt DateTime @default(now())
+
+  accounts           Account[]
+  passwordResetTokens PasswordResetToken[]
+  performances       UserPerformance[]
+  answers            UserAnswer[]
+  learnTopicProgress LearnTopicProgress[]
+  pyqAttempts        UserAttempt[]
+  lectureNotes       Note[]
+  aiTestSessions     AiTestSession[]
+}
+
+/// OAuth provider linkage (Google, etc.) — managed by Auth.js Prisma adapter.
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+/// One-time password reset tokens (stored hashed).
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Subject {
+  id   Int    @id
+  name String @unique
+
+  tests           Test[]
+  bankQuestions   BankQuestion[]
+  performances    UserPerformance[]
+  learnChapters    LearnChapter[]
+  practiceTopics   PracticeTopic[]
+  practiceChapters PracticeChapter[]
+}
+
+/// Admin-managed topics for Topic-wise practice (source of truth for practice UI).
+model PracticeTopic {
+  id        Int      @id @default(autoincrement())
+  subjectId Int
+  name      String
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+
+  subject Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+
+  @@unique([subjectId, name])
+  @@index([subjectId, sortOrder])
+}
+
+/// Admin-managed chapters for Chapter-wise practice (source of truth for practice UI).
+model PracticeChapter {
+  id        Int      @id @default(autoincrement())
+  subjectId Int
+  name      String
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+
+  subject Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+
+  @@unique([subjectId, name])
+  @@index([subjectId, sortOrder])
+}
+
+model LearnChapter {
+  id          Int    @id @default(autoincrement())
+  subjectId   Int
+  /// Stable id for URLs and client state (e.g. p-foundations)
+  slug        String
+  title       String
+  description String
+  sortOrder   Int    @default(0)
+
+  subject Subject       @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  lessons LearnLesson[]
+
+  @@unique([subjectId, slug])
+  @@index([subjectId, sortOrder])
+}
+
+model LearnLesson {
+  id           Int    @id @default(autoincrement())
+  chapterId    Int
+  /// Stable id for ?lesson= URLs (e.g. p-preamble-features)
+  slug         String
+  title        String
+  headline     String
+  durationMin  Int
+  /// JSON array of paragraph strings
+  paragraphs   String
+  /// Optional YouTube embed or watch URL for the learn page player
+  videoUrl     String?
+  /// JSON array of callout objects (exam tips, examples, etc.)
+  callouts     String?
+  sortOrder    Int    @default(0)
+
+  chapter LearnChapter @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+
+  @@unique([chapterId, slug])
+  @@index([chapterId, sortOrder])
+}
+
+/// Timestamped video notes for a learn lecture (per user).
+model Note {
+  id        String   @id @default(cuid())
+  userId    String
+  /// Practice subject slug (course): polity | history | economy
+  courseId  String
+  /// Learn lesson slug (lecture)
+  lectureId String
+  /// Position in the video, in seconds
+  timestamp Float
+  content   String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, lectureId, timestamp])
+  @@index([userId, lectureId])
+  @@index([userId, courseId, lectureId])
+}
+
+/// Per-user topic (lesson) progress for the Learn experience.
+model LearnTopicProgress {
+  id        String   @id @default(uuid())
+  userId    String
+  /// Practice subject slug: polity | history | economy
+  subject   String
+  /// Lesson slug (stable topic id)
+  topicId   String
+  status    String
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, subject, topicId])
+  @@index([userId, subject])
+}
+
+/// Canonical MCQ content for practice modes and full tests (one row per item).
+model BankQuestion {
+  id            Int    @id @default(autoincrement())
+  subjectId     Int
+  /// practice:topic-wise | practice:pyq | practice:chapter-wise | test
+  context       String
+  prompt        String
+  options       String
+  correctAnswer Int
+  explanation   String?
+  sortOrder     Int    @default(0)
+  /// Optional learn lesson slug for topic-scoped bank rows (matches LearnLesson.id in API).
+  topicId       String?
+  /// Optional learn chapter slug for chapter-scoped bank rows.
+  chapterSlug   String?
+
+  subject     Subject      @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  userAnswers UserAnswer[]
+
+  @@unique([subjectId, context, sortOrder])
+  @@index([subjectId, context])
+  @@index([subjectId, context, topicId])
+  @@index([subjectId, context, chapterSlug])
+}
+
+model Test {
+  id        Int      @id @default(autoincrement())
+  subjectId Int
+  date      DateTime @default(now())
+
+  subject      Subject           @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  performance  UserPerformance?
+  userAnswers  UserAnswer[]
+}
+
+/// In-memory test paper for AI-generated full mocks (questions JSON until submit).
+model AiTestSession {
+  id            String   @id @default(uuid())
+  userId        String
+  subjectId     Int
+  /// loading | ready | submitted
+  status        String   @default("loading")
+  questionsJson String   @default("[]")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model UserPerformance {
+  id                Int      @id @default(autoincrement())
+  userId            String
+  testId            Int      @unique
+  subjectId         Int
+  score             Int
+  totalQuestions    Int
+  timeTakenSeconds  Int?
+  date              DateTime @default(now())
+  activityType      String   @default("Practice")
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  test    Test    @relation(fields: [testId], references: [id], onDelete: Cascade)
+  subject Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+
+  @@index([userId, subjectId, date])
+}
+
+model UserAnswer {
+  id             Int     @id @default(autoincrement())
+  userId         String
+  bankQuestionId Int
+  selectedOption Int?
+  isCorrect      Boolean
+  testId         Int
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bankQuestion BankQuestion @relation(fields: [bankQuestionId], references: [id], onDelete: Cascade)
+  test         Test         @relation(fields: [testId], references: [id], onDelete: Cascade)
+
+  @@index([testId])
+}
+
+/// Admin-managed PYQ items (separate from legacy `BankQuestion` practice bank).
+/// `subject`: Polity | History | Economy · `difficulty`: easy | medium | hard
+model Question {
+  id             String   @id @default(uuid())
+  subject        String
+  topic          String
+  year           Int
+  difficulty     String
+  questionText   String
+  /// JSON array of four option strings (fixed MCQ order stored as authored).
+  options        String
+  /// "A" | "B" | "C" | "D" matching index in `options`.
+  correctAnswer  String
+  explanation    String
+  isActive       Boolean             @default(true)
+  createdAt      DateTime            @default(now())
+
+  attempts UserAttempt[]
+
+  @@index([subject, topic])
+  @@index([subject, year])
+}
+
+model UserAttempt {
+  id             String   @id @default(uuid())
+  userId         String
+  questionId     String
+  selectedAnswer String
+  isCorrect      Boolean
+  attemptedAt    DateTime @default(now())
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([questionId])
+}
