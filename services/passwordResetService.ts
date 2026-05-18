@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { hash } from "bcryptjs";
 import { prisma } from "@/db/prisma";
 import { getAppOrigin } from "@/lib/appUrl";
-import { sendPasswordResetEmail } from "@/lib/email";
+import { EmailSendError, sendPasswordResetEmail } from "@/lib/email";
 
 const RESET_TOKEN_BYTES = 32;
 export const RESET_TOKEN_TTL_MINUTES = 20;
@@ -22,15 +22,27 @@ function buildResetUrl(token: string): string {
   return `${origin}/reset-password?${params.toString()}`;
 }
 
+export type PasswordResetRequestResult =
+  | { sent: true }
+  | { sent: false; reason: "unknown_email" }
+  | { sent: false; reason: "oauth_only"; devLogged?: boolean }
+  | { sent: false; reason: "smtp_not_configured"; devLogged?: boolean };
+
 /**
- * Always resolves without revealing whether the email exists (timing-safe UX).
+ * Request a password reset. Does not reveal whether the email exists in API responses.
  */
-export async function requestPasswordReset(rawEmail: string): Promise<void> {
+export async function requestPasswordReset(
+  rawEmail: string,
+): Promise<PasswordResetRequestResult> {
   const email = normalizeEmail(rawEmail);
-  if (!email) return;
+  if (!email) return { sent: false, reason: "unknown_email" };
 
   const user = await prisma.user.findUnique({ where: { email } });
-  if (!user) return;
+  if (!user) return { sent: false, reason: "unknown_email" };
+
+  if (!user.password) {
+    return { sent: false, reason: "oauth_only" };
+  }
 
   const plainToken = randomBytes(RESET_TOKEN_BYTES).toString("hex");
   const tokenHash = hashToken(plainToken);
@@ -44,11 +56,17 @@ export async function requestPasswordReset(rawEmail: string): Promise<void> {
   ]);
 
   const resetUrl = buildResetUrl(plainToken);
-  await sendPasswordResetEmail({
+  const result = await sendPasswordResetEmail({
     to: email,
     resetUrl,
     expiresMinutes: RESET_TOKEN_TTL_MINUTES,
   });
+
+  if (!result.sent && result.devLogged) {
+    return { sent: false, reason: "smtp_not_configured", devLogged: true };
+  }
+
+  return { sent: true };
 }
 
 export type ResetPasswordResult =
@@ -120,3 +138,5 @@ export async function isPasswordResetTokenValid(rawToken: string): Promise<boole
   });
   return Boolean(row && row.expiresAt >= new Date());
 }
+
+export { EmailSendError };

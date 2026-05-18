@@ -1,7 +1,9 @@
 "use client";
 
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useEffect } from "react";
 import { useSession } from "next-auth/react";
 import type { StudyAction } from "@/models/studyAction";
 import type { SelectorSubject } from "@/models/selectorSubject";
@@ -97,27 +99,28 @@ const CARDS: CardDef[] = [
 
 type Props = { subject: SelectorSubject };
 
+const CTA_CLASS =
+  "mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary text-sm font-semibold text-primary-foreground transition duration-200 hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary";
+
 export function StudyModeCards({ subject }: Props) {
   const router = useRouter();
   const { status } = useSession();
   const slug = subjectToPracticeSlug(subject);
   const testGuard = useAuthGuard("test");
 
-  const goLearn = () => router.push(`/learn/${slug}`);
-  const goPractice = () => router.push(`/practice/${slug}?from=dashboard`);
-  const goTest = () => router.push(`/test/${slug}`);
+  const learnHref = `/learn/${slug}`;
+  const practiceHref = `/practice/${slug}?from=dashboard`;
+  const testHref = `/test/${slug}`;
 
-  const run = (action: StudyAction) => {
-    if (action === "practice") {
-      goPractice();
-      return;
-    }
-    if (action === "learn") {
-      goLearn();
-      return;
-    }
-    if (testGuard.ensureOrPrompt({ returnTo: `/test/${slug}` })) {
-      goTest();
+  useEffect(() => {
+    router.prefetch(learnHref);
+    router.prefetch(practiceHref);
+    router.prefetch(testHref);
+  }, [router, learnHref, practiceHref, testHref]);
+
+  const runTest = () => {
+    if (testGuard.ensureOrPrompt({ returnTo: testHref })) {
+      router.push(testHref);
     }
   };
 
@@ -135,17 +138,27 @@ export function StudyModeCards({ subject }: Props) {
           <p className="mt-2 flex-1 text-sm leading-relaxed text-slate-600">
             {card.description}
           </p>
-          <button
-            type="button"
-            title={card.action === "test" && status !== "authenticated" ? "Login required" : undefined}
-            onClick={() => run(card.action)}
-            className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary text-sm font-semibold text-primary-foreground transition duration-200 hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-          >
-            {card.action === "test" && status !== "authenticated" ? (
-              <LockGlyph className="h-4 w-4 shrink-0 opacity-90" />
-            ) : null}
-            {card.cta}
-          </button>
+          {card.action === "learn" ? (
+            <Link href={learnHref} prefetch className={CTA_CLASS}>
+              {card.cta}
+            </Link>
+          ) : card.action === "practice" ? (
+            <Link href={practiceHref} prefetch className={CTA_CLASS}>
+              {card.cta}
+            </Link>
+          ) : (
+            <button
+              type="button"
+              title={status !== "authenticated" ? "Login required" : undefined}
+              onClick={runTest}
+              className={CTA_CLASS}
+            >
+              {status !== "authenticated" ? (
+                <LockGlyph className="h-4 w-4 shrink-0 opacity-90" />
+              ) : null}
+              {card.cta}
+            </button>
+          )}
         </article>
       ))}
     </div>

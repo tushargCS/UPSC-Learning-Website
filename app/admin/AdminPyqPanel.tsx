@@ -3,10 +3,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { PracticeSubjectSlug } from "@/lib/practiceTypes";
 import { PYQ_CSV_TEMPLATE } from "@/lib/adminCsvTemplates";
-import { PRACTICE_SUBJECTS, subjectTitle } from "@/lib/practiceTypes";
+import { adminSubjectSuccessMessage } from "@/lib/adminSuccessMessage";
+import { subjectTitle } from "@/lib/practiceTypes";
 import { AdminCsvImportSection } from "@/app/admin/AdminCsvImportSection";
+import { AdminSubjectControls } from "@/app/admin/AdminSubjectControls";
 import { ErrorAlert } from "@/app/components/ui/ErrorAlert";
 import { apiFetch, readApiClientError } from "@/lib/apiClient";
+import { useAdminInteractionLock } from "@/hooks/useAdminInteractionLock";
+import { useAdminSubject } from "@/hooks/useAdminSubject";
+import { useSubjectScopedFetch } from "@/hooks/useSubjectScopedFetch";
 
 type Row = {
   id: string;
@@ -50,41 +55,46 @@ const emptyForm = (): FormState => ({
   explanation: "",
 });
 
+const EMPTY_ROWS: Row[] = [];
+
 export function AdminPyqPanel() {
-  const [subject, setSubject] = useState<PracticeSubjectSlug>("polity");
-  const [rows, setRows] = useState<Row[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { subject, setSubject } = useAdminSubject();
+  const fetchRows = useCallback(async (activeSubject: PracticeSubjectSlug, signal: AbortSignal) => {
+    const data = await apiFetch<{ questions?: Row[] }>(
+      `/api/admin/pyq/questions?subject=${encodeURIComponent(activeSubject)}`,
+      { signal },
+    );
+    return data.questions ?? [];
+  }, []);
+
+  const {
+    data: rows,
+    loading,
+    error: loadError,
+    reload,
+    clearError: clearLoadError,
+  } = useSubjectScopedFetch(subject, EMPTY_ROWS, fetchRows);
+
   const [error, setError] = useState<string | null>(null);
   const [errorHint, setErrorHint] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [mutating, setMutating] = useState(false);
+  const locked = useAdminInteractionLock(loading, mutating);
   const [previewOpen, setPreviewOpen] = useState(false);
 
   const [form, setForm] = useState<FormState>(emptyForm);
   const [editing, setEditing] = useState<Row | null>(null);
   const [editForm, setEditForm] = useState<FormState>(emptyForm);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  useEffect(() => {
+    setForm(emptyForm());
+    setEditing(null);
     setError(null);
     setErrorHint(null);
-    try {
-      const data = await apiFetch<{ questions?: Row[] }>(
-        `/api/admin/pyq/questions?subject=${encodeURIComponent(subject)}`,
-      );
-      setRows(data.questions ?? []);
-    } catch (e) {
-      const { message, hint } = readApiClientError(e, "Network error loading PYQ bank.");
-      setError(message);
-      setErrorHint(hint);
-      setRows([]);
-    } finally {
-      setLoading(false);
-    }
-  }, [subject]);
+    clearLoadError();
+  }, [subject, clearLoadError]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const displayError = error ?? loadError;
 
   useEffect(() => {
     setForm(emptyForm());
@@ -92,9 +102,11 @@ export function AdminPyqPanel() {
 
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (locked) return;
     setMessage(null);
     setError(null);
     setErrorHint(null);
+    setMutating(true);
     const options: [string, string, string, string] = [
       form.opt0,
       form.opt1,
@@ -115,13 +127,15 @@ export function AdminPyqPanel() {
           explanation: form.explanation,
         }),
       });
-      setMessage("Question created.");
+      setMessage(adminSubjectSuccessMessage("PYQ added", subject));
       setForm(emptyForm());
-      await load();
+      await reload();
     } catch (e) {
       const { message, hint } = readApiClientError(e, "Could not create question.");
       setError(message);
       setErrorHint(hint);
+    } finally {
+      setMutating(false);
     }
   };
 
@@ -143,10 +157,11 @@ export function AdminPyqPanel() {
 
   const saveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editing) return;
+    if (!editing || locked) return;
     setMessage(null);
     setError(null);
     setErrorHint(null);
+    setMutating(true);
     const options: [string, string, string, string] = [
       editForm.opt0,
       editForm.opt1,
@@ -157,7 +172,7 @@ export function AdminPyqPanel() {
       await apiFetch(`/api/admin/pyq/questions/${editing.id}`, {
         method: "PUT",
         body: JSON.stringify({
-          subject: editing.subject,
+          subject,
           topic: editForm.topic,
           year: editForm.year,
           difficulty: editForm.difficulty,
@@ -169,43 +184,59 @@ export function AdminPyqPanel() {
         }),
       });
       setEditing(null);
-      setMessage("Question updated.");
-      await load();
+      setMessage(adminSubjectSuccessMessage("PYQ updated", subject));
+      await reload();
     } catch (e) {
       const { message, hint } = readApiClientError(e, "Could not update question.");
       setError(message);
       setErrorHint(hint);
+    } finally {
+      setMutating(false);
     }
   };
 
   const toggle = async (r: Row) => {
+    if (locked) return;
     setError(null);
     setErrorHint(null);
+    setMutating(true);
     try {
-      await apiFetch(`/api/admin/pyq/questions/${r.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ isActive: !r.isActive }),
-      });
-      await load();
+      await apiFetch(
+        `/api/admin/pyq/questions/${r.id}?subject=${encodeURIComponent(subject)}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ isActive: !r.isActive }),
+        },
+      );
+      await reload();
     } catch (e) {
       const { message, hint } = readApiClientError(e, "Could not toggle active state.");
       setError(message);
       setErrorHint(hint);
+    } finally {
+      setMutating(false);
     }
   };
 
   const remove = async (r: Row) => {
+    if (locked) return;
     if (!window.confirm("Delete this PYQ from the bank?")) return;
     setError(null);
     setErrorHint(null);
+    setMutating(true);
     try {
-      await apiFetch(`/api/admin/pyq/questions/${r.id}`, { method: "DELETE" });
-      setMessage("Question deleted.");
-      await load();
+      await apiFetch(
+        `/api/admin/pyq/questions/${r.id}?subject=${encodeURIComponent(subject)}`,
+        { method: "DELETE" },
+      );
+      setMessage(adminSubjectSuccessMessage("PYQ deleted", subject));
+      await reload();
     } catch (e) {
       const { message, hint } = readApiClientError(e, "Could not delete question.");
       setError(message);
       setErrorHint(hint);
+    } finally {
+      setMutating(false);
     }
   };
 
@@ -229,8 +260,8 @@ export function AdminPyqPanel() {
           </p>
         </header>
 
-        {error ? (
-          <ErrorAlert message={error} hint={errorHint} className="mb-6" />
+        {displayError ? (
+          <ErrorAlert message={displayError} hint={errorHint} className="mb-6" />
         ) : null}
         {message ? (
           <div className="mb-6 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
@@ -238,31 +269,13 @@ export function AdminPyqPanel() {
           </div>
         ) : null}
 
-        <div className="mb-6 flex flex-wrap items-end gap-3">
-          <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-zinc-500">
-              Subject
-            </label>
-            <select
-              className="mt-1 rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none ring-zinc-400 focus:ring-2"
-              value={subject}
-              onChange={(e) => setSubject(e.target.value as PracticeSubjectSlug)}
-            >
-              {PRACTICE_SUBJECTS.map((s) => (
-                <option key={s} value={s}>
-                  {subjectTitle(s)}
-                </option>
-              ))}
-            </select>
-          </div>
-          <button
-            type="button"
-            className="rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-50"
-            onClick={() => void load()}
-          >
-            Refresh
-          </button>
-        </div>
+        <AdminSubjectControls
+          subject={subject}
+          onSubjectChange={setSubject}
+          onRefresh={() => void reload()}
+          loading={loading}
+          disabled={mutating}
+        />
 
         <AdminCsvImportSection
           description="Upload a CSV to bulk-add PYQ items. Subject defaults to your selection above; add a subject column only to override per row."
@@ -270,7 +283,7 @@ export function AdminPyqPanel() {
           templateFilename="pyq-bank-template.csv"
           importUrl="/api/admin/pyq/questions/import"
           importBody={{ subject }}
-          onImported={() => void load()}
+          onImported={() => void reload()}
         />
 
         <section className="mb-10">
@@ -403,9 +416,10 @@ export function AdminPyqPanel() {
             <div className="flex flex-wrap gap-2">
               <button
                 type="submit"
-                className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800"
+                disabled={locked}
+                className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-40"
               >
-                Save question
+                {mutating ? "Saving…" : "Save question"}
               </button>
               <button
                 type="button"
@@ -446,7 +460,7 @@ export function AdminPyqPanel() {
           </div>
         ) : null}
 
-        {editing ? (
+        {editing && !loading ? (
           <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/30 p-4 sm:items-center">
             <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-zinc-200 bg-white p-6 shadow-lg">
               <h3 className="text-lg font-medium text-zinc-900">Edit question</h3>

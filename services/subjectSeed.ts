@@ -7,14 +7,21 @@ const SUBJECT_ROWS = [
   { id: 3, name: "Economy" },
 ] as const;
 
+let ensureSubjectsPromise: Promise<void> | null = null;
+
 export async function ensureSubjectsSeeded(): Promise<void> {
-  for (const row of SUBJECT_ROWS) {
-    await prisma.subject.upsert({
-      where: { id: row.id },
-      create: { id: row.id, name: row.name },
-      update: {},
-    });
+  if (!ensureSubjectsPromise) {
+    ensureSubjectsPromise = (async () => {
+      for (const row of SUBJECT_ROWS) {
+        await prisma.subject.upsert({
+          where: { id: row.id },
+          create: { id: row.id, name: row.name },
+          update: {},
+        });
+      }
+    })();
   }
+  await ensureSubjectsPromise;
 }
 
 export function subjectNameToId(name: string): number | null {
@@ -27,4 +34,10 @@ export function practiceSlugToSubjectId(slug: string): number | null {
   const key = slug.trim().toLowerCase();
   const row = SUBJECT_ROWS.find((s) => s.name.toLowerCase() === key);
   return row?.id ?? null;
+}
+
+/** Map fixed Subject.id to URL slug (`polity`). */
+export function subjectIdToPracticeSlug(id: number): string | null {
+  const row = SUBJECT_ROWS.find((s) => s.id === id);
+  return row ? row.name.toLowerCase() : null;
 }

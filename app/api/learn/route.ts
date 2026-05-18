@@ -2,9 +2,7 @@ import { badRequest, serviceUnavailable } from "@/lib/errors";
 import { jsonOk } from "@/lib/apiResponse";
 import { withApiRoute } from "@/lib/apiRoute";
 import { isPracticeSubjectSlug, type PracticeSubjectSlug } from "@/lib/practiceTypes";
-import { fetchLearnCurriculumForSubject } from "@/services/learnService";
-
-export const dynamic = "force-dynamic";
+import { getCachedLearnCurriculum } from "@/services/learnCurriculumCache";
 
 export const GET = withApiRoute(async (request) => {
   const { searchParams } = new URL(request.url);
@@ -13,7 +11,7 @@ export const GET = withApiRoute(async (request) => {
     throw badRequest("Invalid subject");
   }
 
-  const chapters = await fetchLearnCurriculumForSubject(subject as PracticeSubjectSlug);
+  const chapters = await getCachedLearnCurriculum(subject as PracticeSubjectSlug);
   if (chapters.length === 0) {
     throw serviceUnavailable(
       "No learn content in database. From the project root run: npm run db:setup (or npm run db:seed after push).",

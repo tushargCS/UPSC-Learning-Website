@@ -16,12 +16,15 @@ model User {
   email     String   @unique
   /// Bcrypt hash; null for OAuth-only accounts.
   password  String?
+  /// Set when the user confirms their email (OAuth providers set this on first sign-in).
+  emailVerified DateTime?
   /// Application roles: "user" | "admin"
   role      String   @default("user")
   createdAt DateTime @default(now())
 
-  accounts           Account[]
-  passwordResetTokens PasswordResetToken[]
+  accounts                 Account[]
+  passwordResetTokens      PasswordResetToken[]
+  emailVerificationTokens  EmailVerificationToken[]
   performances       UserPerformance[]
   answers            UserAnswer[]
   learnTopicProgress LearnTopicProgress[]
@@ -62,6 +65,21 @@ model PasswordResetToken {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([expiresAt])
+}
+
+/// One-time email verification tokens (stored hashed).
+model EmailVerificationToken {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([userId, createdAt])
   @@index([expiresAt])
 }
 

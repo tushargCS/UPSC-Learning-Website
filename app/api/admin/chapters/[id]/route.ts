@@ -1,8 +1,10 @@
-import { badRequest, notFound } from "@/lib/errors";
+import { badRequest } from "@/lib/errors";
 import { jsonOk } from "@/lib/apiResponse";
 import { withApiRoute } from "@/lib/apiRoute";
+import { requireSubjectFromBody, requireSubjectQueryParam } from "@/lib/adminSubjectRequest";
 import { parseJsonBody } from "@/lib/parseJsonBody";
 import { requireLearnAdmin } from "@/lib/requireLearnAdmin";
+import { assertLearnChapterBelongsToSubject } from "@/lib/subjectScope";
 import { uniqueChapterSlug } from "@/lib/learnAdminSlug";
 import {
   assertNonEmptyString,
@@ -28,12 +30,9 @@ export const PUT = withApiRoute<RouteCtx>(async (request, { params }) => {
     throw badRequest("Invalid chapter id");
   }
 
-  const existing = await prisma.learnChapter.findUnique({ where: { id: chapterId } });
-  if (!existing) {
-    throw notFound("Chapter not found");
-  }
-
   const body = await parseJsonBody<Record<string, unknown>>(request);
+  const subject = requireSubjectFromBody(body);
+  const existing = await assertLearnChapterBelongsToSubject(chapterId, subject);
 
   const title =
     body.title !== undefined ? assertNonEmptyString(body.title, "title") : existing.title;
@@ -83,7 +82,7 @@ export const PUT = withApiRoute<RouteCtx>(async (request, { params }) => {
   });
 }, "[admin/chapters PUT]");
 
-export const DELETE = withApiRoute<RouteCtx>(async (_request, { params }) => {
+export const DELETE = withApiRoute<RouteCtx>(async (request, { params }) => {
   await requireLearnAdmin();
 
   const { id: idParam } = await params;
@@ -92,6 +91,8 @@ export const DELETE = withApiRoute<RouteCtx>(async (_request, { params }) => {
     throw badRequest("Invalid chapter id");
   }
 
+  const subject = requireSubjectQueryParam(request);
+  await assertLearnChapterBelongsToSubject(chapterId, subject);
   await prisma.learnChapter.delete({ where: { id: chapterId } });
   return jsonOk({ ok: true });
 }, "[admin/chapters DELETE]");

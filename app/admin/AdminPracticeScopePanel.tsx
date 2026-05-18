@@ -3,9 +3,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { PracticeScopeRow } from "@/lib/practiceScopeTypes";
 import type { PracticeSubjectSlug } from "@/lib/practiceTypes";
-import { PRACTICE_SUBJECTS, subjectTitle } from "@/lib/practiceTypes";
+import { subjectTitle } from "@/lib/practiceTypes";
+import { adminSubjectSuccessMessage } from "@/lib/adminSuccessMessage";
+import { AdminSubjectControls } from "@/app/admin/AdminSubjectControls";
 import { ErrorAlert } from "@/app/components/ui/ErrorAlert";
 import { apiFetch, getClientErrorMessage } from "@/lib/apiClient";
+import { useAdminInteractionLock } from "@/hooks/useAdminInteractionLock";
+import { useAdminSubject } from "@/hooks/useAdminSubject";
+import { useSubjectScopedFetch } from "@/hooks/useSubjectScopedFetch";
 
 type ScopeKind = "topics" | "chapters";
 
@@ -28,40 +33,49 @@ const config = {
   },
 } as const;
 
+const EMPTY_ROWS: PracticeScopeRow[] = [];
+
 export function AdminPracticeScopePanel({ kind }: Props) {
   const cfg = config[kind];
-  const [subject, setSubject] = useState<PracticeSubjectSlug>("polity");
-  const [rows, setRows] = useState<PracticeScopeRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { subject, setSubject } = useAdminSubject();
+  const listKey = kind === "topics" ? "topics" : "chapters";
+
+  const fetchRows = useCallback(
+    async (activeSubject: PracticeSubjectSlug, signal: AbortSignal) => {
+      const data = await apiFetch<Record<string, PracticeScopeRow[]>>(
+        `${cfg.apiPath}?subject=${encodeURIComponent(activeSubject)}`,
+        { signal },
+      );
+      return data[listKey] ?? [];
+    },
+    [cfg.apiPath, listKey],
+  );
+
+  const {
+    data: rows,
+    loading,
+    error: loadError,
+    reload,
+    clearError: clearLoadError,
+  } = useSubjectScopedFetch(subject, EMPTY_ROWS, fetchRows);
+
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [mutating, setMutating] = useState(false);
+  const locked = useAdminInteractionLock(loading, mutating);
   const [name, setName] = useState("");
   const [sortOrder, setSortOrder] = useState(0);
   const [editing, setEditing] = useState<PracticeScopeRow | null>(null);
   const [editName, setEditName] = useState("");
   const [editSort, setEditSort] = useState(0);
 
-  const listKey = kind === "topics" ? "topics" : "chapters";
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await apiFetch<Record<string, PracticeScopeRow[]>>(
-        `${cfg.apiPath}?subject=${encodeURIComponent(subject)}`,
-      );
-      setRows(data[listKey] ?? []);
-    } catch (e) {
-      setError(getClientErrorMessage(e, "Network error."));
-      setRows([]);
-    } finally {
-      setLoading(false);
-    }
-  }, [cfg.apiPath, listKey, subject]);
-
   useEffect(() => {
-    void load();
-  }, [load]);
+    setEditing(null);
+    setName("");
+    setMessage(null);
+    setError(null);
+    clearLoadError();
+  }, [subject, clearLoadError]);
 
   const nextSort = useMemo(() => {
     if (rows.length === 0) return 0;
@@ -72,51 +86,67 @@ export function AdminPracticeScopePanel({ kind }: Props) {
     setSortOrder(nextSort);
   }, [nextSort, subject]);
 
+  const displayError = error ?? loadError;
+
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (locked) return;
     setMessage(null);
     setError(null);
+    setMutating(true);
     try {
       await apiFetch(cfg.apiPath, {
         method: "POST",
         body: JSON.stringify({ subject, name, sortOrder }),
       });
       setName("");
-      setMessage(`${cfg.itemLabel} added.`);
-      await load();
+      setMessage(adminSubjectSuccessMessage(`${cfg.itemLabel} added`, subject));
+      await reload();
     } catch (e) {
       setError(getClientErrorMessage(e, `Could not create ${cfg.itemLabel}.`));
+    } finally {
+      setMutating(false);
     }
   };
 
   const saveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editing) return;
+    if (!editing || locked) return;
     setMessage(null);
     setError(null);
+    setMutating(true);
     try {
       await apiFetch(`${cfg.apiPath}/${editing.id}`, {
         method: "PUT",
-        body: JSON.stringify({ name: editName, sortOrder: editSort }),
+        body: JSON.stringify({ subject, name: editName, sortOrder: editSort }),
       });
       setEditing(null);
-      setMessage(`${cfg.itemLabel} updated.`);
-      await load();
+      setMessage(adminSubjectSuccessMessage(`${cfg.itemLabel} updated`, subject));
+      await reload();
     } catch (e) {
       setError(getClientErrorMessage(e, `Could not update ${cfg.itemLabel}.`));
+    } finally {
+      setMutating(false);
     }
   };
 
   const remove = async (row: PracticeScopeRow) => {
+    if (locked) return;
     if (!window.confirm(`Delete ${cfg.itemLabel} “${row.name}”?`)) return;
     setMessage(null);
     setError(null);
+    setMutating(true);
     try {
-      await apiFetch(`${cfg.apiPath}/${row.id}`, { method: "DELETE" });
-      setMessage(`${cfg.itemLabel} deleted.`);
-      await load();
+      await apiFetch(
+        `${cfg.apiPath}/${row.id}?subject=${encodeURIComponent(subject)}`,
+        { method: "DELETE" },
+      );
+      setMessage(adminSubjectSuccessMessage(`${cfg.itemLabel} deleted`, subject));
+      await reload();
     } catch (e) {
       setError(getClientErrorMessage(e, `Could not delete ${cfg.itemLabel}.`));
+    } finally {
+      setMutating(false);
     }
   };
 
@@ -127,29 +157,20 @@ export function AdminPracticeScopePanel({ kind }: Props) {
         <p className="mt-1 text-sm text-zinc-500">{cfg.subtitle}</p>
       </header>
 
-      {error ? <ErrorAlert message={error} className="mb-4" /> : null}
+      {displayError ? <ErrorAlert message={displayError} className="mb-4" /> : null}
       {message ? (
         <div className="mb-4 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
           {message}
         </div>
       ) : null}
 
-      <div className="mb-6">
-        <label className="block text-xs font-medium uppercase tracking-wide text-zinc-500">
-          Subject
-        </label>
-        <select
-          className="mt-1 rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none ring-zinc-400 focus:ring-2"
-          value={subject}
-          onChange={(e) => setSubject(e.target.value as PracticeSubjectSlug)}
-        >
-          {PRACTICE_SUBJECTS.map((s) => (
-            <option key={s} value={s}>
-              {subjectTitle(s)}
-            </option>
-          ))}
-        </select>
-      </div>
+      <AdminSubjectControls
+        subject={subject}
+        onSubjectChange={setSubject}
+        onRefresh={() => void reload()}
+        loading={loading}
+        disabled={mutating}
+      />
 
       {loading ? (
         <p className="text-sm text-zinc-500">Loading…</p>
@@ -167,13 +188,15 @@ export function AdminPracticeScopePanel({ kind }: Props) {
               <div>
                 <div className="font-medium text-zinc-900">{r.name}</div>
                 <div className="text-xs text-zinc-500">
-                  id <code className="rounded bg-zinc-100 px-1">{r.id}</code> · sort {r.sortOrder}
+                  {subjectTitle(subject)} · id{" "}
+                  <code className="rounded bg-zinc-100 px-1">{r.id}</code> · sort {r.sortOrder}
                 </div>
               </div>
               <div className="flex gap-2">
                 <button
                   type="button"
-                  className="rounded-md border border-zinc-200 px-2 py-1 text-xs text-zinc-700 hover:bg-zinc-50"
+                  className="rounded-md border border-zinc-200 px-2 py-1 text-xs text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+                  disabled={locked}
                   onClick={() => {
                     setEditing(r);
                     setEditName(r.name);
@@ -184,7 +207,8 @@ export function AdminPracticeScopePanel({ kind }: Props) {
                 </button>
                 <button
                   type="button"
-                  className="rounded-md border border-red-200 px-2 py-1 text-xs text-red-700 hover:bg-red-50"
+                  className="rounded-md border border-red-200 px-2 py-1 text-xs text-red-700 hover:bg-red-50 disabled:opacity-50"
+                  disabled={locked}
                   onClick={() => void remove(r)}
                 >
                   Delete
@@ -196,7 +220,9 @@ export function AdminPracticeScopePanel({ kind }: Props) {
       )}
 
       <form onSubmit={create} className="mt-8 space-y-3 rounded-lg border border-zinc-200 bg-white p-4">
-        <h3 className="text-sm font-medium text-zinc-800">Add {cfg.itemLabel}</h3>
+        <h3 className="text-sm font-medium text-zinc-800">
+          Add {cfg.itemLabel} for {subjectTitle(subject)}
+        </h3>
         <input
           required
           className="w-full rounded-md border border-zinc-200 px-3 py-2 text-sm outline-none ring-zinc-400 focus:ring-2"
@@ -212,13 +238,14 @@ export function AdminPracticeScopePanel({ kind }: Props) {
         />
         <button
           type="submit"
-          className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800"
+          disabled={locked}
+          className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-40"
         >
-          Add
+          {mutating ? "Saving…" : "Add"}
         </button>
       </form>
 
-      {editing ? (
+      {editing && !loading ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
           <div className="w-full max-w-md rounded-xl border border-zinc-200 bg-white p-6 shadow-lg">
             <h3 className="text-lg font-medium text-zinc-900">Edit {cfg.itemLabel}</h3>

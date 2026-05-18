@@ -8,24 +8,15 @@ import {
   assertNonEmptyString,
   parseSortOrder,
 } from "@/lib/learnAdminValidation";
-import { isPracticeSubjectSlug, type PracticeSubjectSlug } from "@/lib/practiceTypes";
+import { requireSubjectIdFromSlug } from "@/lib/subjectScope";
 import { prisma } from "@/db/prisma";
-import { ensureSubjectsSeeded, practiceSlugToSubjectId } from "@/services/subjectSeed";
 
 export const POST = withApiRoute(async (request) => {
   await requireLearnAdmin();
-  await ensureSubjectsSeeded();
   const body = await parseJsonBody<Record<string, unknown>>(request);
 
-  const subjectRaw = body.subject;
-  if (typeof subjectRaw !== "string" || !isPracticeSubjectSlug(subjectRaw)) {
-    throw badRequest("subject must be one of: polity, history, economy");
-  }
-
-  const subjectId = practiceSlugToSubjectId(subjectRaw as PracticeSubjectSlug);
-  if (!subjectId) {
-    throw badRequest("Could not resolve subject");
-  }
+  const subjectRaw = typeof body.subject === "string" ? body.subject : "";
+  const { subject, subjectId } = await requireSubjectIdFromSlug(subjectRaw);
 
   const title = assertNonEmptyString(body.title, "title");
   const description = typeof body.description === "string" ? body.description : "";
@@ -49,6 +40,7 @@ export const POST = withApiRoute(async (request) => {
     chapter: {
       id: created.id,
       slug: created.slug,
+      subject,
       subjectId: created.subjectId,
       title: created.title,
       description: created.description,

@@ -13,10 +13,12 @@ import {
   isGoogleOAuthConfigured,
 } from "@/lib/authEnv";
 import {
+  EmailNotVerifiedError,
   InvalidCredentialsError,
   OAuthOnlyAccountError,
   UserNotFoundError,
 } from "@/lib/authErrors";
+import { isEmailVerified } from "@/lib/emailValidation";
 import { isValidUserRole, type UserRole } from "@/lib/userRole";
 
 function normalizeRole(value: string | null | undefined): UserRole {
@@ -59,6 +61,9 @@ function createAuthConfig(): NextAuthConfig {
         if (!valid) {
           throw new InvalidCredentialsError();
         }
+        if (!isEmailVerified(user.emailVerified)) {
+          throw new EmailNotVerifiedError();
+        }
 
         return {
           id: user.id,
@@ -93,14 +98,25 @@ function createAuthConfig(): NextAuthConfig {
     pages: { signIn: "/login" },
     callbacks: {
       async signIn({ user, account }) {
-        if (account?.provider === "google" && user.email) {
-          const email = user.email.trim().toLowerCase();
-          const existing = await prisma.user.findUnique({ where: { email } });
-          if (existing && !existing.name && user.name) {
-            await prisma.user.update({
-              where: { id: existing.id },
-              data: { name: user.name },
-            });
+        if (account?.provider === "google" && user.id) {
+          const row = await prisma.user.findUnique({
+            where: { id: user.id },
+            select: { name: true, emailVerified: true },
+          });
+          if (row) {
+            const data: { name?: string; emailVerified?: Date } = {};
+            if (!row.name && user.name) {
+              data.name = user.name;
+            }
+            if (!isEmailVerified(row.emailVerified)) {
+              data.emailVerified = new Date();
+            }
+            if (Object.keys(data).length > 0) {
+              await prisma.user.update({
+                where: { id: user.id },
+                data,
+              });
+            }
           }
         }
         return true;

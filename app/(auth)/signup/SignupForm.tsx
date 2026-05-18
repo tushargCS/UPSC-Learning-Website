@@ -1,12 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
-import { useRouter } from "next/navigation";
-import { signIn } from "next-auth/react";
 import { AuthDivider } from "@/app/components/auth/AuthDivider";
 import { AuthFormField } from "@/app/components/auth/AuthFormField";
 import { GoogleSignInButton } from "@/app/components/auth/GoogleSignInButton";
-import { postAuthDestination } from "@/lib/safeReturnUrl";
+import { ResendVerificationBlock } from "@/app/components/auth/ResendVerificationBlock";
+import { withAuthQuery } from "@/lib/safeReturnUrl";
 import { apiFetch, getClientErrorMessage } from "@/lib/apiClient";
 
 type SignupFormProps = {
@@ -15,7 +15,6 @@ type SignupFormProps = {
 };
 
 export function SignupForm({ returnPath, googleEnabled }: SignupFormProps) {
-  const router = useRouter();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -23,6 +22,8 @@ export function SignupForm({ returnPath, googleEnabled }: SignupFormProps) {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  const [successHint, setSuccessHint] = useState<string | null>(null);
 
   const validateClient = (): boolean => {
     const next: Record<string, string> = {};
@@ -41,7 +42,10 @@ export function SignupForm({ returnPath, googleEnabled }: SignupFormProps) {
 
     setLoading(true);
     try {
-      await apiFetch("/api/signup", {
+      const data = await apiFetch<{
+        message?: string;
+        hint?: string;
+      }>("/api/signup", {
         method: "POST",
         body: JSON.stringify({
           name: name.trim(),
@@ -50,17 +54,12 @@ export function SignupForm({ returnPath, googleEnabled }: SignupFormProps) {
           confirmPassword,
         }),
       });
-      const sign = await signIn("credentials", {
-        email: email.trim().toLowerCase(),
-        password,
-        redirect: false,
-      });
-      if (sign?.error) {
-        setError("Account created but sign-in failed. Try logging in.");
-        return;
-      }
-      router.replace(postAuthDestination(returnPath));
-      router.refresh();
+      const normalizedEmail = email.trim().toLowerCase();
+      setPendingEmail(normalizedEmail);
+      setSuccessHint(
+        data.hint ??
+          "Check your inbox and spam folder for the verification link. The link expires in 15 minutes.",
+      );
     } catch (e) {
       setError(getClientErrorMessage(e, "Could not create account."));
     } finally {
@@ -74,6 +73,29 @@ export function SignupForm({ returnPath, googleEnabled }: SignupFormProps) {
     password.length >= 8 &&
     confirmPassword.length >= 8 &&
     password === confirmPassword;
+
+  const loginHref = withAuthQuery("/login", returnPath);
+
+  if (pendingEmail) {
+    return (
+      <div className="flex flex-col gap-5">
+        <p
+          className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
+          role="status"
+        >
+          Verification email sent to <strong>{pendingEmail}</strong>.
+        </p>
+        <p className="whitespace-pre-line text-sm text-slate-600">{successHint}</p>
+        <ResendVerificationBlock email={pendingEmail} />
+        <p className="text-center text-sm text-slate-600">
+          Already verified?{" "}
+          <Link href={loginHref} className="font-medium text-primary hover:underline">
+            Sign in
+          </Link>
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col">

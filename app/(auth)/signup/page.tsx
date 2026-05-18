@@ -24,7 +24,8 @@ export default async function SignupPage({
       <AuthCard>
         <h1 className="text-2xl font-semibold text-slate-900">Create account</h1>
         <p className="mt-1 text-sm text-slate-600">
-          Sign up to save practice and test progress to your profile.
+          Sign up to save practice and test progress. We will email you a verification link to
+          activate your account.
         </p>
         <div className="mt-8">
           <SignupForm returnPath={returnPath} googleEnabled={googleEnabled} />

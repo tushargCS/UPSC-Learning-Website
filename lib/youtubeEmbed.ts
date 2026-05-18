@@ -4,24 +4,49 @@ export function toYouTubeEmbedUrl(input: string | null | undefined): string | nu
   return id ? `https://www.youtube.com/embed/${id}` : null;
 }
 
-/** Extract a YouTube video id from watch, embed, or youtu.be URLs. */
+const YOUTUBE_HOSTS = new Set([
+  "youtube.com",
+  "m.youtube.com",
+  "music.youtube.com",
+  "www.youtube-nocookie.com",
+  "youtube-nocookie.com",
+]);
+
+function idFromPathSegment(pathname: string, prefix: string): string | null {
+  if (!pathname.startsWith(prefix)) return null;
+  const id = pathname.slice(prefix.length).split("/")[0]?.split("?")[0];
+  return id && /^[\w-]{6,}$/.test(id) ? id : null;
+}
+
+/** Extract a YouTube video id from common watch, embed, live, and short URLs. */
 export function extractYouTubeVideoId(input: string | null | undefined): string | null {
   if (!input?.trim()) return null;
   const s = input.trim();
   try {
     const u = new URL(s.startsWith("//") ? `https:${s}` : s);
     const host = u.hostname.replace(/^www\./, "");
+
     if (host === "youtu.be") {
-      const id = u.pathname.replace(/^\//, "").split("/")[0];
-      return id || null;
+      const id = u.pathname.replace(/^\//, "").split("/")[0]?.split("?")[0];
+      return id && id.length >= 6 ? id : null;
     }
-    if (host === "youtube.com" || host === "m.youtube.com") {
-      if (u.pathname.startsWith("/embed/")) {
-        return u.pathname.split("/")[2]?.split("?")[0] ?? null;
-      }
-      const v = u.searchParams.get("v");
-      if (v) return v;
-    }
+
+    if (!YOUTUBE_HOSTS.has(host)) return null;
+
+    const fromEmbed = idFromPathSegment(u.pathname, "/embed/");
+    if (fromEmbed) return fromEmbed;
+
+    const fromLive = idFromPathSegment(u.pathname, "/live/");
+    if (fromLive) return fromLive;
+
+    const fromShorts = idFromPathSegment(u.pathname, "/shorts/");
+    if (fromShorts) return fromShorts;
+
+    const fromV = idFromPathSegment(u.pathname, "/v/");
+    if (fromV) return fromV;
+
+    const v = u.searchParams.get("v");
+    if (v && v.length >= 6) return v;
   } catch {
     return null;
   }

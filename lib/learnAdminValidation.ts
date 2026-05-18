@@ -62,7 +62,9 @@ export function parseOptionalVideoUrl(v: unknown): string | null {
   if (!t) return null;
   const embed = toYouTubeEmbedUrl(t);
   if (!embed) {
-    throw new ValidationError("videoUrl must be a valid YouTube watch or embed URL");
+    throw new ValidationError(
+      "videoUrl must be a valid YouTube URL (watch, embed, live, shorts, or youtu.be)",
+    );
   }
   return embed;
 }

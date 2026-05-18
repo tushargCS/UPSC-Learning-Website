@@ -7,6 +7,7 @@ import { signIn } from "next-auth/react";
 import { AuthDivider } from "@/app/components/auth/AuthDivider";
 import { AuthFormField } from "@/app/components/auth/AuthFormField";
 import { GoogleSignInButton } from "@/app/components/auth/GoogleSignInButton";
+import { ResendVerificationBlock } from "@/app/components/auth/ResendVerificationBlock";
 import { credentialsErrorMessage } from "@/lib/authErrors";
 import { postAuthDestination, withAuthQuery } from "@/lib/safeReturnUrl";
 
@@ -20,11 +21,13 @@ export function LoginForm({ returnPath, googleEnabled }: Props) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [needsVerification, setNeedsVerification] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setNeedsVerification(false);
     setLoading(true);
     try {
       const res = await signIn("credentials", {
@@ -33,7 +36,13 @@ export function LoginForm({ returnPath, googleEnabled }: Props) {
         redirect: false,
       });
       if (res?.error) {
-        setError(credentialsErrorMessage(res.code ?? res.error ?? undefined));
+        const code = res.code ?? res.error;
+        if (code === "email_not_verified") {
+          setNeedsVerification(true);
+          setError(credentialsErrorMessage("email_not_verified"));
+          return;
+        }
+        setError(credentialsErrorMessage(code ?? undefined));
         return;
       }
       if (res?.ok === false) {
@@ -95,6 +104,9 @@ export function LoginForm({ returnPath, googleEnabled }: Props) {
           <p className="text-sm text-rose-600" role="alert">
             {error}
           </p>
+        ) : null}
+        {needsVerification ? (
+          <ResendVerificationBlock email={email.trim().toLowerCase()} compact />
         ) : null}
         <button
           type="submit"

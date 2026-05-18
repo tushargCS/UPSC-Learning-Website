@@ -1,8 +1,11 @@
-import { throwIfNotOk } from "@/lib/errors";
+import { serviceUnavailable, throwIfNotOk } from "@/lib/errors";
 import { jsonOk } from "@/lib/apiResponse";
 import { withApiRoute } from "@/lib/apiRoute";
 import { parseJsonBody } from "@/lib/parseJsonBody";
+import { EmailSendError } from "@/lib/email";
 import { registerUser } from "@/services/signupService";
+
+export const runtime = "nodejs";
 
 type Body = {
   name?: unknown;
@@ -20,8 +23,26 @@ export const POST = withApiRoute(async (request) => {
   const confirmPassword =
     typeof body.confirmPassword === "string" ? body.confirmPassword : "";
 
-  const result = await registerUser({ name, email, password, confirmPassword });
-  throwIfNotOk(result);
+  try {
+    const result = await registerUser({ name, email, password, confirmPassword });
+    throwIfNotOk(result);
 
-  return jsonOk({ ok: true });
+    return jsonOk({
+      ok: true,
+      message: result.message,
+      hint: result.hint,
+      devVerificationUrlLogged: result.devVerificationUrlLogged,
+    });
+  } catch (e) {
+    if (e instanceof EmailSendError) {
+      console.error("[signup] email failed:", e.message, e.cause);
+      if (process.env.NODE_ENV === "development") {
+        throw serviceUnavailable(e.message);
+      }
+      throw serviceUnavailable(
+        "We could not send the verification email right now. Please try again later.",
+      );
+    }
+    throw e;
+  }
 }, "[signup POST]");

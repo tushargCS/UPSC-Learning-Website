@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
+import { AdminSubjectProvider } from "@/app/admin/AdminSubjectProvider";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/db/prisma";
 import { isAdminRole } from "@/lib/userRole";
@@ -27,7 +28,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         </div>
       }
     >
-      {children}
+      <AdminSubjectProvider>{children}</AdminSubjectProvider>
     </Suspense>
   );
 }

@@ -88,7 +88,6 @@ export async function getChapterTitleForSlug(
 export async function fetchLearnCurriculumForSubject(
   subject: PracticeSubjectSlug,
 ): Promise<LearnChapter[]> {
-  await ensureSubjectsSeeded();
   const subjectId = practiceSlugToSubjectId(subject);
   if (!subjectId) return [];
 

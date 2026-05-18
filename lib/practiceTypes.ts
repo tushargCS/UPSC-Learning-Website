@@ -37,6 +37,11 @@ export function subjectTitle(slug: PracticeSubjectSlug): string {
   return slug.charAt(0).toUpperCase() + slug.slice(1);
 }
 
+/** Uppercase label for admin confirmations (e.g. "ECONOMY"). */
+export function subjectBannerLabel(slug: PracticeSubjectSlug): string {
+  return slug.toUpperCase();
+}
+
 export function modeTitle(slug: PracticeModeSlug): string {
   if (slug === "pyq") return "PYQ";
   if (slug === "topic-wise") return "Topic-wise";

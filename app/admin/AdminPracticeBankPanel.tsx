@@ -2,13 +2,20 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import type { PracticeBankAdminMode } from "@/lib/practiceBankAdminTypes";
+import { isPracticeBankAdminMode } from "@/lib/practiceBankAdminTypes";
 import type { PracticeSubjectSlug } from "@/lib/practiceTypes";
 import { PRACTICE_BANK_CSV_TEMPLATE } from "@/lib/adminCsvTemplates";
-import { PRACTICE_SUBJECTS, subjectTitle } from "@/lib/practiceTypes";
+import { adminSubjectSuccessMessage } from "@/lib/adminSuccessMessage";
+import { subjectTitle } from "@/lib/practiceTypes";
 import { AdminCsvImportSection } from "@/app/admin/AdminCsvImportSection";
+import { AdminSubjectControls } from "@/app/admin/AdminSubjectControls";
 import { ErrorAlert } from "@/app/components/ui/ErrorAlert";
 import { apiFetch, getClientErrorMessage } from "@/lib/apiClient";
+import { useAdminInteractionLock } from "@/hooks/useAdminInteractionLock";
+import { useAdminSubject } from "@/hooks/useAdminSubject";
+import { useSubjectScopedFetch } from "@/hooks/useSubjectScopedFetch";
 
 type Row = {
   id: number;
@@ -46,40 +53,54 @@ const emptyForm = (): FormState => ({
   chapterSlug: "",
 });
 
+const EMPTY_ROWS: Row[] = [];
+
+function parseBankMode(raw: string | null): PracticeBankAdminMode {
+  if (raw && isPracticeBankAdminMode(raw)) return raw;
+  return "topic-wise";
+}
+
 export function AdminPracticeBankPanel() {
-  const [subject, setSubject] = useState<PracticeSubjectSlug>("polity");
-  const [mode, setMode] = useState<PracticeBankAdminMode>("topic-wise");
-  const [rows, setRows] = useState<Row[]>([]);
-  const [loading, setLoading] = useState(true);
+  const searchParams = useSearchParams();
+  const { subject, setSubject, setQueryParam } = useAdminSubject();
+  const mode = parseBankMode(searchParams.get("mode"));
+  const setMode = (next: PracticeBankAdminMode) => setQueryParam("mode", next);
+  const fetchRows = useCallback(
+    async (activeSubject: PracticeSubjectSlug, signal: AbortSignal) => {
+      const data = await apiFetch<{ questions?: Row[] }>(
+        `/api/admin/practice-bank?subject=${encodeURIComponent(activeSubject)}&mode=${encodeURIComponent(mode)}`,
+        { signal },
+      );
+      return data.questions ?? [];
+    },
+    [mode],
+  );
+
+  const {
+    data: rows,
+    loading,
+    error: loadError,
+    reload,
+    clearError: clearLoadError,
+  } = useSubjectScopedFetch(subject, EMPTY_ROWS, fetchRows, [mode]);
+
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [mutating, setMutating] = useState(false);
+  const locked = useAdminInteractionLock(loading, mutating);
   const [form, setForm] = useState<FormState>(emptyForm);
   const [editing, setEditing] = useState<Row | null>(null);
   const [editForm, setEditForm] = useState<FormState>(emptyForm);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await apiFetch<{ questions?: Row[] }>(
-        `/api/admin/practice-bank?subject=${encodeURIComponent(subject)}&mode=${encodeURIComponent(mode)}`,
-      );
-      setRows(data.questions ?? []);
-    } catch (e) {
-      setError(getClientErrorMessage(e, "Network error loading practice bank."));
-      setRows([]);
-    } finally {
-      setLoading(false);
-    }
-  }, [subject, mode]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
   useEffect(() => {
     setForm(emptyForm());
-  }, [subject, mode]);
+    setEditing(null);
+    setError(null);
+    clearLoadError();
+  }, [subject, mode, clearLoadError]);
+
+  const displayError = error ?? loadError;
+  const modeLabel = mode === "topic-wise" ? "Topic-wise" : "Chapter-wise";
 
   const rowToEditForm = (r: Row): FormState => ({
     prompt: r.prompt,
@@ -95,8 +116,10 @@ export function AdminPracticeBankPanel() {
 
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (locked) return;
     setMessage(null);
     setError(null);
+    setMutating(true);
     const options: [string, string, string, string] = [form.opt0, form.opt1, form.opt2, form.opt3];
     try {
       await apiFetch("/api/admin/practice-bank", {
@@ -113,18 +136,21 @@ export function AdminPracticeBankPanel() {
         }),
       });
       setForm(emptyForm());
-      setMessage("Question added.");
-      await load();
+      setMessage(adminSubjectSuccessMessage("Question added", subject, modeLabel));
+      await reload();
     } catch (e) {
       setError(getClientErrorMessage(e, "Could not create question."));
+    } finally {
+      setMutating(false);
     }
   };
 
   const saveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editing) return;
+    if (!editing || locked) return;
     setMessage(null);
     setError(null);
+    setMutating(true);
     const options: [string, string, string, string] = [
       editForm.opt0,
       editForm.opt1,
@@ -135,6 +161,8 @@ export function AdminPracticeBankPanel() {
       await apiFetch(`/api/admin/practice-bank/${editing.id}`, {
         method: "PUT",
         body: JSON.stringify({
+          subject,
+          mode,
           prompt: editForm.prompt,
           options,
           correctIndex: editForm.correctIndex,
@@ -144,27 +172,34 @@ export function AdminPracticeBankPanel() {
         }),
       });
       setEditing(null);
-      setMessage("Question updated.");
-      await load();
+      setMessage(adminSubjectSuccessMessage("Question updated", subject));
+      await reload();
     } catch (e) {
       setError(getClientErrorMessage(e, "Could not update question."));
+    } finally {
+      setMutating(false);
     }
   };
 
   const remove = async (r: Row) => {
+    if (locked) return;
     if (!window.confirm(`Delete bank question #${r.id}?`)) return;
     setMessage(null);
     setError(null);
+    setMutating(true);
     try {
-      await apiFetch(`/api/admin/practice-bank/${r.id}`, { method: "DELETE" });
-      setMessage("Question deleted.");
-      await load();
+      await apiFetch(
+        `/api/admin/practice-bank/${r.id}?subject=${encodeURIComponent(subject)}&mode=${encodeURIComponent(mode)}`,
+        { method: "DELETE" },
+      );
+      setMessage(adminSubjectSuccessMessage("Question deleted", subject));
+      await reload();
     } catch (e) {
       setError(getClientErrorMessage(e, "Could not delete question."));
+    } finally {
+      setMutating(false);
     }
   };
-
-  const modeLabel = mode === "topic-wise" ? "Topic-wise" : "Chapter-wise";
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-12 sm:px-6">
@@ -185,46 +220,31 @@ export function AdminPracticeBankPanel() {
         </p>
       </header>
 
-      {error ? <ErrorAlert message={error} className="mb-6" /> : null}
+      {displayError ? <ErrorAlert message={displayError} className="mb-6" /> : null}
       {message ? (
         <div className="mb-6 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
           {message}
         </div>
       ) : null}
 
-      <div className="mb-8 flex flex-wrap items-end gap-4">
-        <div>
-          <label className="block text-xs font-medium uppercase tracking-wide text-zinc-500">Subject</label>
-          <select
-            className="mt-1 rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none ring-zinc-400 focus:ring-2"
-            value={subject}
-            onChange={(e) => setSubject(e.target.value as PracticeSubjectSlug)}
-          >
-            {PRACTICE_SUBJECTS.map((s) => (
-              <option key={s} value={s}>
-                {subjectTitle(s)}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label className="block text-xs font-medium uppercase tracking-wide text-zinc-500">Bank</label>
-          <select
-            className="mt-1 rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none ring-zinc-400 focus:ring-2"
-            value={mode}
-            onChange={(e) => setMode(e.target.value as PracticeBankAdminMode)}
-          >
-            <option value="topic-wise">Topic-wise</option>
-            <option value="chapter-wise">Chapter-wise</option>
-          </select>
-        </div>
-        <button
-          type="button"
-          className="rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-50"
-          onClick={() => void load()}
+      <AdminSubjectControls
+        subject={subject}
+        onSubjectChange={setSubject}
+        onRefresh={() => void reload()}
+        loading={loading}
+        disabled={mutating}
+      />
+      <div className="mb-8">
+        <label className="block text-xs font-medium uppercase tracking-wide text-zinc-500">Bank</label>
+        <select
+          className="mt-1 rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none ring-zinc-400 focus:ring-2 disabled:opacity-50"
+          value={mode}
+          disabled={locked}
+          onChange={(e) => setMode(e.target.value as PracticeBankAdminMode)}
         >
-          Refresh
-        </button>
+          <option value="topic-wise">Topic-wise</option>
+          <option value="chapter-wise">Chapter-wise</option>
+        </select>
       </div>
 
       <AdminCsvImportSection
@@ -233,7 +253,7 @@ export function AdminPracticeBankPanel() {
         templateFilename={`practice-bank-${mode}-template.csv`}
         importUrl="/api/admin/practice-bank/import"
         importBody={{ subject, mode }}
-        onImported={() => void load()}
+        onImported={() => void reload()}
       />
 
       <section className="mb-12 rounded-lg border border-zinc-200 bg-white p-5">
@@ -298,9 +318,10 @@ export function AdminPracticeBankPanel() {
           </div>
           <button
             type="submit"
-            className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800"
+            disabled={locked}
+            className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-40"
           >
-            Add to bank
+            {mutating ? "Saving…" : "Add to bank"}
           </button>
         </form>
       </section>

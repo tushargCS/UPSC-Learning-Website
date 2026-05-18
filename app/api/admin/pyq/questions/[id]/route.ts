@@ -1,8 +1,11 @@
 import { badRequest, notFound, throwIfNotOk } from "@/lib/errors";
 import { jsonOk } from "@/lib/apiResponse";
 import { withApiRoute } from "@/lib/apiRoute";
+import { requireSubjectFromBody, requireSubjectQueryParam } from "@/lib/adminSubjectRequest";
 import { parseJsonBody } from "@/lib/parseJsonBody";
 import { requireLearnAdmin } from "@/lib/requireLearnAdmin";
+import { isPracticeSubjectSlug } from "@/lib/practiceTypes";
+import { assertPyqQuestionBelongsToSubject } from "@/lib/subjectScope";
 import {
   deletePyqQuestion,
   getPyqQuestionForAdmin,
@@ -29,9 +32,21 @@ export const GET = withApiRoute<RouteCtx>(async (_request, { params }) => {
 export const PUT = withApiRoute<RouteCtx>(async (request, { params }) => {
   await requireLearnAdmin();
   const { id } = await params;
-  const body = await parseJsonBody<PyqQuestionWriteInput>(request);
+  const body = await parseJsonBody<PyqQuestionWriteInput & { subject?: string }>(request);
+  const subject = requireSubjectFromBody(body);
+  await assertPyqQuestionBelongsToSubject(id, subject);
 
-  const res = await updatePyqQuestion(id, body);
+  if (
+    typeof body.subject === "string" &&
+    isPracticeSubjectSlug(body.subject) &&
+    body.subject !== subject
+  ) {
+    throw badRequest(
+      `Cannot move PYQ to another subject via edit. Active subject is ${subject}.`,
+    );
+  }
+
+  const res = await updatePyqQuestion(id, { ...body, subject });
   throwIfNotOk(res);
 
   return jsonOk({ ok: true });
@@ -40,6 +55,9 @@ export const PUT = withApiRoute<RouteCtx>(async (request, { params }) => {
 export const PATCH = withApiRoute<RouteCtx>(async (request, { params }) => {
   await requireLearnAdmin();
   const { id } = await params;
+  const subject = requireSubjectQueryParam(request);
+  await assertPyqQuestionBelongsToSubject(id, subject);
+
   const body = await parseJsonBody<{ isActive?: boolean }>(request);
 
   if (typeof body.isActive !== "boolean") {
@@ -52,9 +70,11 @@ export const PATCH = withApiRoute<RouteCtx>(async (request, { params }) => {
   return jsonOk({ ok: true });
 }, "[admin/pyq/questions/[id] PATCH]");
 
-export const DELETE = withApiRoute<RouteCtx>(async (_request, { params }) => {
+export const DELETE = withApiRoute<RouteCtx>(async (request, { params }) => {
   await requireLearnAdmin();
   const { id } = await params;
+  const subject = requireSubjectQueryParam(request);
+  await assertPyqQuestionBelongsToSubject(id, subject);
 
   const res = await deletePyqQuestion(id);
   throwIfNotOk(res);

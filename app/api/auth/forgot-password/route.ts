@@ -1,8 +1,13 @@
-import { badRequest } from "@/lib/errors";
+import { badRequest, serviceUnavailable } from "@/lib/errors";
 import { jsonOk } from "@/lib/apiResponse";
 import { withApiRoute } from "@/lib/apiRoute";
 import { parseJsonBody } from "@/lib/parseJsonBody";
-import { requestPasswordReset } from "@/services/passwordResetService";
+import {
+  EmailSendError,
+  requestPasswordReset,
+} from "@/services/passwordResetService";
+
+export const runtime = "nodejs";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -20,10 +25,45 @@ export const POST = withApiRoute(async (request) => {
   }
 
   try {
-    await requestPasswordReset(email);
-  } catch (e) {
-    console.error("[forgot-password]", e);
-  }
+    const result = await requestPasswordReset(email);
 
-  return jsonOk({ ok: true, message: GENERIC_MESSAGE });
+    if (result.sent) {
+      return jsonOk({ ok: true, message: GENERIC_MESSAGE });
+    }
+
+    if (result.reason === "oauth_only") {
+      return jsonOk({
+        ok: true,
+        message: GENERIC_MESSAGE,
+        hint:
+          process.env.NODE_ENV === "development"
+            ? "This account uses Google sign-in only (no password). Sign in with Google instead."
+            : undefined,
+      });
+    }
+
+    if (result.reason === "smtp_not_configured" && result.devLogged) {
+      return jsonOk({
+        ok: true,
+        message: GENERIC_MESSAGE,
+        devResetUrlLogged: true,
+        hint:
+          "SMTP is not configured. Check the server terminal for the reset link, or set SMTP_* in .env.",
+      });
+    }
+
+    return jsonOk({ ok: true, message: GENERIC_MESSAGE });
+  } catch (e) {
+    if (e instanceof EmailSendError) {
+      console.error("[forgot-password] email failed:", e.message, e.cause);
+      if (process.env.NODE_ENV === "development") {
+        throw serviceUnavailable(e.message);
+      }
+      throw serviceUnavailable(
+        "We could not send the reset email right now. Please try again later or contact support.",
+      );
+    }
+    console.error("[forgot-password]", e);
+    throw serviceUnavailable("Something went wrong. Please try again later.");
+  }
 }, "[auth/forgot-password POST]");

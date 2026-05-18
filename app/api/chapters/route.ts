@@ -3,7 +3,7 @@ import { badRequest } from "@/lib/errors";
 import { jsonOk } from "@/lib/apiResponse";
 import { withApiRoute } from "@/lib/apiRoute";
 import { isPracticeSubjectSlug, type PracticeSubjectSlug } from "@/lib/practiceTypes";
-import { ensureSubjectsSeeded, practiceSlugToSubjectId } from "@/services/subjectSeed";
+import { requireSubjectIdFromSlug } from "@/lib/subjectScope";
 
 export const dynamic = "force-dynamic";
 
@@ -18,17 +18,12 @@ function parseParagraphsJson(raw: string): string[] {
 }
 
 export const GET = withApiRoute(async (request) => {
-  await ensureSubjectsSeeded();
   const { searchParams } = new URL(request.url);
-  const subject = searchParams.get("subject") ?? "";
-  if (!isPracticeSubjectSlug(subject)) {
+  const subjectParam = searchParams.get("subject") ?? "";
+  if (!isPracticeSubjectSlug(subjectParam)) {
     throw badRequest("Invalid or missing subject");
   }
-
-  const subjectId = practiceSlugToSubjectId(subject as PracticeSubjectSlug);
-  if (!subjectId) {
-    return jsonOk({ chapters: [] });
-  }
+  const { subject, subjectId } = await requireSubjectIdFromSlug(subjectParam);
 
   const rows = await prisma.learnChapter.findMany({
     where: { subjectId },
@@ -39,6 +34,7 @@ export const GET = withApiRoute(async (request) => {
   const chapters = rows.map((c) => ({
     id: c.id,
     slug: c.slug,
+    subject,
     subjectId: c.subjectId,
     title: c.title,
     description: c.description,

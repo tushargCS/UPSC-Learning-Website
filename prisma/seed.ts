@@ -76,11 +76,13 @@ async function seedAdminUser() {
       name,
       password: passwordHash,
       role: "admin",
+      emailVerified: new Date(),
     },
     update: {
       name,
       password: passwordHash,
       role: "admin",
+      emailVerified: new Date(),
     },
   });
   console.log(`[seed] Admin user ensured: ${email}`);

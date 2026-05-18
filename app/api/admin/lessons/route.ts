@@ -10,11 +10,19 @@ import {
   parseParagraphsArray,
   parseSortOrder,
 } from "@/lib/learnAdminValidation";
+import { isPracticeSubjectSlug, type PracticeSubjectSlug } from "@/lib/practiceTypes";
+import { assertLearnChapterBelongsToSubject } from "@/lib/subjectScope";
 import { prisma } from "@/db/prisma";
 
 export const POST = withApiRoute(async (request) => {
   await requireLearnAdmin();
   const body = await parseJsonBody<Record<string, unknown>>(request);
+
+  const subjectRaw = body.subject;
+  if (typeof subjectRaw !== "string" || !isPracticeSubjectSlug(subjectRaw)) {
+    throw badRequest("subject must be one of: polity, history, economy");
+  }
+  const subject = subjectRaw as PracticeSubjectSlug;
 
   const chapterIdRaw = body.chapterId;
   const chapterId =
@@ -27,10 +35,7 @@ export const POST = withApiRoute(async (request) => {
     throw badRequest("chapterId must be a positive integer (database id of the chapter)");
   }
 
-  const chapter = await prisma.learnChapter.findUnique({ where: { id: chapterId } });
-  if (!chapter) {
-    throw badRequest("chapterId does not match any chapter");
-  }
+  await assertLearnChapterBelongsToSubject(chapterId, subject);
 
   const title = assertNonEmptyString(body.title, "title");
   const headline = assertNonEmptyString(body.headline, "headline");

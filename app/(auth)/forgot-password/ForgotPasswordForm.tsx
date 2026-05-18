@@ -22,13 +22,17 @@ export function ForgotPasswordForm({ returnPath }: Props) {
     setMessage(null);
     setLoading(true);
     try {
-      const data = await apiFetch<{ message?: string }>("/api/auth/forgot-password", {
+      const data = await apiFetch<{
+        message?: string;
+        hint?: string;
+        devResetUrlLogged?: boolean;
+      }>("/api/auth/forgot-password", {
         method: "POST",
         body: JSON.stringify({ email: email.trim().toLowerCase() }),
       });
-      setMessage(
-        data.message ?? "If an account exists for that email, a reset link has been sent.",
-      );
+      const base =
+        data.message ?? "If an account exists for that email, a reset link has been sent.";
+      setMessage(data.hint ? `${base}\n\n${data.hint}` : base);
     } catch (e) {
       setError(getClientErrorMessage(e, "Something went wrong. Please try again."));
     } finally {
@@ -54,7 +58,10 @@ export function ForgotPasswordForm({ returnPath }: Props) {
           </p>
         ) : null}
         {message ? (
-          <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status">
+          <p
+            className="whitespace-pre-line rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
+            role="status"
+          >
             {message}
           </p>
         ) : null}

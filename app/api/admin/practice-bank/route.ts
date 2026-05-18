@@ -6,6 +6,10 @@ import { requireLearnAdmin } from "@/lib/requireLearnAdmin";
 import { isPracticeSubjectSlug, type PracticeSubjectSlug } from "@/lib/practiceTypes";
 import { isPracticeBankAdminMode } from "@/lib/practiceBankAdminTypes";
 import {
+  assertBankChapterIdForSubject,
+  assertBankTopicIdForSubject,
+} from "@/lib/subjectScope";
+import {
   createPracticeBankQuestion,
   listPracticeBankForAdmin,
   type PracticeBankWriteInput,
@@ -64,11 +68,16 @@ export const POST = withApiRoute(async (request) => {
     chapterSlug: body.chapterSlug,
   };
 
-  const res = await createPracticeBankQuestion(
-    body.subject as PracticeSubjectSlug,
-    body.mode as "topic-wise" | "chapter-wise",
-    write,
-  );
+  const subject = body.subject as PracticeSubjectSlug;
+  const mode = body.mode as "topic-wise" | "chapter-wise";
+  if (mode === "topic-wise" && write.topicId) {
+    await assertBankTopicIdForSubject(write.topicId, subject);
+  }
+  if (mode === "chapter-wise" && write.chapterSlug) {
+    await assertBankChapterIdForSubject(write.chapterSlug, subject);
+  }
+
+  const res = await createPracticeBankQuestion(subject, mode, write);
   throwIfNotOk(res);
 
   return jsonOk({ id: res.id });

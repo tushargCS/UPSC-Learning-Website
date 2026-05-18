@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
+import { useCallback, useEffect, useMemo, useRef, useState, startTransition } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import type { PracticeSubjectSlug } from "@/lib/practiceTypes";
@@ -17,12 +17,32 @@ import {
 import { withAuthQuery } from "@/lib/safeReturnUrl";
 import { AuthBackButton } from "@/app/components/auth/AuthBackButton";
 import { AuthPromptPanel } from "@/app/components/auth/AuthPromptPanel";
-import { LearnLectureSection } from "@/app/components/learn/LearnLectureSection";
 import { LearnSidebar, LearnSidebarMobileToggle } from "@/app/components/learn/learn-ui/LearnSidebar";
 import { TopicBookmarkButton } from "@/app/components/learn/learn-ui/TopicBookmarkButton";
 import type { TopicProgressStatus } from "@/lib/topicProgressStatus";
 
-type Props = { subject: PracticeSubjectSlug };
+const LearnLectureSection = dynamic(
+  () =>
+    import("@/app/components/learn/LearnLectureSection").then((m) => ({
+      default: m.LearnLectureSection,
+    })),
+  {
+    loading: () => (
+      <div className="mt-8 space-y-4">
+        <div className="aspect-video w-full animate-pulse rounded-xl bg-slate-100" />
+        <div className="h-4 w-3/4 animate-pulse rounded bg-slate-100" />
+        <div className="h-4 w-full animate-pulse rounded bg-slate-100" />
+      </div>
+    ),
+    ssr: false,
+  },
+);
+
+type Props = {
+  subject: PracticeSubjectSlug;
+  /** Server-loaded curriculum — avoids a client round-trip after navigation. */
+  initialChapters: LearnChapter[];
+};
 
 type LoadState = "loading" | "ready" | "error";
 
@@ -64,7 +84,7 @@ function writeSidebarCollapsed(collapsed: boolean) {
   }
 }
 
-export function LearnCourseClient({ subject }: Props) {
+export function LearnCourseClient({ subject, initialChapters }: Props) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -84,9 +104,14 @@ export function LearnCourseClient({ subject }: Props) {
     [returnToAfterLogin],
   );
 
-  const [chapters, setChapters] = useState<LearnChapter[]>([]);
-  const [loadState, setLoadState] = useState<LoadState>("loading");
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const hasInitial = initialChapters.length > 0;
+  const [chapters, setChapters] = useState<LearnChapter[]>(initialChapters);
+  const [loadState, setLoadState] = useState<LoadState>(
+    hasInitial ? "ready" : "loading",
+  );
+  const [loadError, setLoadError] = useState<string | null>(
+    !hasInitial ? null : null,
+  );
 
   const [expandedChapterIds, setExpandedChapterIds] = useState<Set<string>>(new Set());
   const [sidebarMobileOpen, setSidebarMobileOpen] = useState(false);
@@ -104,6 +129,14 @@ export function LearnCourseClient({ subject }: Props) {
   }, []);
 
   useEffect(() => {
+    if (initialChapters.length > 0) {
+      setChapters(initialChapters);
+      setExpandedChapterIds(readExpandedChapterIds(subject, initialChapters));
+      setLoadState("ready");
+      setLoadError(null);
+      return;
+    }
+
     let cancelled = false;
     setLoadState("loading");
     setLoadError(null);
@@ -141,7 +174,7 @@ export function LearnCourseClient({ subject }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [subject]);
+  }, [subject, initialChapters]);
 
   useEffect(() => {
     if (chapters.length === 0) return;
@@ -161,14 +194,25 @@ export function LearnCourseClient({ subject }: Props) {
     }
     let cancelled = false;
     setProgressReady(false);
-    void (async () => {
-      const map = await getUserProgress(subject, chapters, true);
-      if (cancelled) return;
-      setProgressByTopic(map);
-      setProgressReady(true);
-    })();
+    const loadProgress = () => {
+      void (async () => {
+        const map = await getUserProgress(subject, chapters, true);
+        if (cancelled) return;
+        setProgressByTopic(map);
+        setProgressReady(true);
+      })();
+    };
+    if (typeof requestIdleCallback === "function") {
+      const id = requestIdleCallback(loadProgress, { timeout: 1500 });
+      return () => {
+        cancelled = true;
+        cancelIdleCallback(id);
+      };
+    }
+    const t = window.setTimeout(loadProgress, 0);
     return () => {
       cancelled = true;
+      window.clearTimeout(t);
     };
   }, [loadState, chapters, subject, isAuthed, status]);
 
@@ -182,8 +226,10 @@ export function LearnCourseClient({ subject }: Props) {
     if (loadState !== "ready") return;
     const first = firstLessonInChapters(chapters);
     if (!lessonParam && first) {
-      router.replace(`/learn/${subject}?lesson=${encodeURIComponent(first.lesson.id)}`, {
-        scroll: false,
+      startTransition(() => {
+        router.replace(`/learn/${subject}?lesson=${encodeURIComponent(first.lesson.id)}`, {
+          scroll: false,
+        });
       });
     }
   }, [subject, lessonParam, router, chapters, loadState]);

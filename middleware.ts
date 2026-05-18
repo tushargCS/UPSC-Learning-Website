@@ -17,6 +17,7 @@ const AUTH_PATHS = new Set([
   "/signup",
   "/forgot-password",
   "/reset-password",
+  "/verify-email",
 ]);
 
 function isAuthPath(pathname: string): boolean {
@@ -125,6 +126,7 @@ export const config = {
     "/signup",
     "/forgot-password",
     "/reset-password",
+    "/verify-email",
     "/dashboard",
     "/dashboard/:path*",
     "/test/:path*",
